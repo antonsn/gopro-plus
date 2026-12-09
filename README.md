@@ -1,3 +1,33 @@
+# GoPro cloud sync (this fork)
+
+This fork adds `sync.py`: a real sync of the whole GoPro cloud library to a local folder.
+
+* downloads the **original** of every item, one file at a time (no zip): every chapter of a
+  multi-part video, every photo of a burst;
+* puts files into `<dest>/<year>/<year-month>/`, file time = capture time;
+* **records every finished file** in `<dest>/_sync/synced.sqlite`, so the next run skips it;
+* resumes a broken file (`.part` + HTTP Range), checks every size (and the MD5 where the server gives one);
+* only reads from the cloud - it never deletes or changes anything there.
+
+```
+python -m venv .venv
+.venv/Scripts/python -m pip install requests
+.venv/Scripts/python sync.py --dest I:/HOME_MEDIA/Gopro --auth .auth.json
+```
+
+`.auth.json` holds the two cookies of a signed-in gopro.com session (see "Environment Variables" below
+for where to find them): `{"gp_access_token": "...", "gp_user_id": "..."}`. It is git-ignored - never commit it.
+
+Options: `--workers 4`, `--limit N` (a trial), `--type Photo Video ...`, `--month 2026-08 2025`,
+`--max-size BYTES`, `--verify` (re-check recorded files against the disk).
+Stop cleanly: create the file `<dest>/_sync/STOP`. Log: `<dest>/_sync/sync.log`, state: `<dest>/_sync/status.json`.
+Exit code 3 = the login token expired: renew `.auth.json` and run again, it continues where it stopped.
+
+Not downloaded: proxies and the telemetry side files (gpmf / gpx). The original text of the upstream
+project follows.
+
+---
+
 # GoPro Plus Downloader
 
 If you’re a GoPro Plus user, you’ve probably felt the frustration of trying to download
