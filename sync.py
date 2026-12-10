@@ -159,7 +159,7 @@ class Sync:
         raise RuntimeError("no free name for %s item %d" % (x["id"], item))
 
     # ---------- one file
-    def fetch_file(self, x, item, n_parts):
+    def fetch_file(self, x, item, n_parts, emb=None):
         key = (x["id"], item)
         row = self.db.execute("select path, size, status from files where media_id=? and item=?", key).fetchone()
         if row and row[2] == "done":
@@ -171,8 +171,9 @@ class Sync:
         for attempt in range(6):
             self.check_stop()
             try:
-                emb = self.api("/media/%s/download" % x["id"])["_embedded"]  # fresh signed link each try
-                v = self.parts_of(x, emb).get(item)
+                if emb is None:  # a retry, or a later part: ask for a fresh signed link
+                    emb = self.api("/media/%s/download" % x["id"])["_embedded"]
+                v, emb = self.parts_of(x, emb).get(item), None
                 if not v:
                     raise RuntimeError("the original of item %d is not offered" % item)
                 return self.download(x, item, n_parts, v["url"], row, v.get("type"))
@@ -278,7 +279,7 @@ class Sync:
             note = "cloud lists %s items, %d originals offered" % (x["item_count"], len(parts))
             self.log("NOTE", x["id"], x.get("filename"), note)
         for item in sorted(parts):
-            res, _ = self.fetch_file(x, item, len(parts))
+            res, _ = self.fetch_file(x, item, len(parts), emb if item == min(parts) else None)
             if res == "skip":
                 with self.lock:
                     self.n["skipped"] += 1
