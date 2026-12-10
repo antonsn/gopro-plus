@@ -79,6 +79,12 @@ class Sync:
         self.t0 = time.time()
 
     # ---------- small helpers
+    def row(self, key):
+        with self.lock:  # one sqlite connection shared by the worker threads: never use it unlocked
+            return self.db.execute(
+                "select path, size, status from files where media_id=? and item=?", key
+            ).fetchone()
+
     def log(self, *a):
         line = datetime.now().strftime("%Y-%m-%d %H:%M:%S ") + " ".join(str(x) for x in a)
         with self.lock:
@@ -161,7 +167,7 @@ class Sync:
     # ---------- one file
     def fetch_file(self, x, item, n_parts, emb=None):
         key = (x["id"], item)
-        row = self.db.execute("select path, size, status from files where media_id=? and item=?", key).fetchone()
+        row = self.row(key)
         if row and row[2] == "done":
             full = os.path.join(self.dest, row[0])
             if os.path.exists(full) and os.path.getsize(full) == row[1]:
@@ -183,7 +189,7 @@ class Sync:
                 last = repr(e)
                 self.log("retry", attempt + 1, x["id"], item, last)
                 time.sleep(min(60, 5 * 2**attempt))
-                row = self.db.execute("select path, size, status from files where media_id=? and item=?", key).fetchone()
+                row = self.row(key)
         raise RuntimeError(last)
 
     def download(self, x, item, n_parts, url, row, ext_hint=None):
