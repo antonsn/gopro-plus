@@ -50,3 +50,18 @@ First run after a restart can spend several minutes listing the cloud before its
 
 ## Not covered
 - Proxies, telemetry side files, the Spain film project (its own skill: spain-movie-workflow in `~/.claude/skills`).
+
+## 30 Dec 2026: what was fixed and how errors are handled now
+- Bug fixed in `sync.py` (commit on master, test in `tests/test_parts_of.py`): 2015 MultiClipEdit items have no variations, only
+  `files`; the old `parts_of` found nothing and failed with "no original offered". Now the usual list comes first and the other
+  list is used when it is empty. Test: fails on the old code (2 failures), passes on the new (4 ok).
+- A part the cloud refuses with HTTP 403 on every retry no longer fails the whole item: the item is `partial` in the database
+  and the other parts go on; the next run retries it. Hyperlapse `17270001_hyperlapse_8x_adv.mp4` (13 parts, part 13 refused
+  on every link) is the case.
+- An item the cloud offers no original for is recorded as `unavailable` (not an error). `GX010399.MP4`, `GX010400.MP4` and the
+  two `.json` sidecars of the 2024 edits are checked this way (their originals are not offered by the cloud, 30 Dec 2026).
+- Token: every run starts with `/media/user`; a 401 stops the run with exit code 3. Renew `.auth.json` from the logged-in browser:
+  `new_tab("https://gopro.com/media-library/")`, then `cdp("Network.getCookies", urls=["https://gopro.com/","https://api.gopro.com/"])`,
+  write `gp_access_token` and `gp_user_id` into `.auth.json`. Never print them.
+- Rule for errors (30 Dec 2026, the operator): fix what can be fixed, rerun, and report only what remains and why. Errors are not sent
+  as a list.
