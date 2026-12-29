@@ -133,10 +133,11 @@ class Sync:
     # ---------- what to download for one media item
     @staticmethod
     def parts_of(x, emb):
-        if x["type"] in VIDEO_TYPES:
-            ps = [v for v in emb.get("variations", []) if v.get("label") in SOURCE_LABELS]
-        else:
-            ps = emb.get("files") or [v for v in emb.get("variations", []) if v.get("label") in SOURCE_LABELS]
+        # The list the type normally uses comes first; the other list is used when it offers nothing
+        # (2015 MultiClipEdit items: the cloud offers them under "files" only, 26-29 Dec 2026 errors).
+        src = [v for v in emb.get("variations", []) if v.get("label") in SOURCE_LABELS]
+        files = emb.get("files") or []
+        ps = (src or files) if x["type"] in VIDEO_TYPES else (files or src)
         out = {}
         for i, v in enumerate(ps):
             if v.get("available") and v.get("url"):
@@ -279,24 +280,48 @@ class Sync:
         emb = self.api("/media/%s/download" % x["id"])["_embedded"]
         parts = self.parts_of(x, emb)
         if not parts:
-            raise RuntimeError("no original offered by the cloud")
+            # The cloud offers no original at all: a fact to record, not an error. Retried on each run (one API call).
+            note = "unavailable: the cloud offers no original (checked %s)" % datetime.now().isoformat(timespec="seconds")
+            self.log("UNAVAILABLE", x["id"], x.get("filename"), "the cloud offers no original")
+            with self.lock:
+                self.db.execute(
+                    "insert or replace into media values (?,?,?,?,?,?,?,?,?)",
+                    (x["id"], x["type"], x.get("filename"), x.get("captured_at"), x.get("item_count"), 0,
+                     "unavailable", datetime.now(timezone.utc).isoformat(timespec="seconds"), note),
+                )
+                self.db.commit()
+                self.n["unavailable"] = self.n.get("unavailable", 0) + 1
+            return
         note = None
         if x.get("item_count") and len(parts) != x["item_count"]:
             note = "cloud lists %s items, %d originals offered" % (x["item_count"], len(parts))
             self.log("NOTE", x["id"], x.get("filename"), note)
+        refused = []
         for item in sorted(parts):
-            res, _ = self.fetch_file(x, item, len(parts), emb if item == min(parts) else None)
+            try:
+                res, _ = self.fetch_file(x, item, len(parts), emb if item == min(parts) else None)
+            except RuntimeError as e:
+                if "http 403" not in str(e):
+                    raise
+                # The cloud refused this part on every try with a fresh link: the other parts still go on.
+                refused.append(item)
+                self.log("REFUSED by cloud (403) after retries:", x["id"], x.get("filename"), "part", item)
+                continue
             if res == "skip":
                 with self.lock:
                     self.n["skipped"] += 1
+        status = "partial" if refused else "done"
+        if refused:
+            note = ((note + "; ") if note else "") + "refused by cloud (403): parts %s; retried on the next run" % refused
         with self.lock:
             self.db.execute(
                 "insert or replace into media values (?,?,?,?,?,?,?,?,?)",
                 (x["id"], x["type"], x.get("filename"), x.get("captured_at"), x.get("item_count"), len(parts),
-                 "done", datetime.now(timezone.utc).isoformat(timespec="seconds"), note),
+                 status, datetime.now(timezone.utc).isoformat(timespec="seconds"), note),
             )
             self.db.commit()
-            self.n["media_done"] += 1
+            if not refused:
+                self.n["media_done"] += 1
 
     # ---------- the run
     def status(self, todo_n, todo_bytes, final=False):
